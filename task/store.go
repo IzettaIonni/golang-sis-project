@@ -60,6 +60,13 @@ func (s *Store) List() []Task {
 	return list
 }
 
+func (s *Store) Delete(id int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.tasks, id)
+}
+
 func (s *Store) MarkQueued(id int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

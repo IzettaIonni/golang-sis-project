@@ -300,3 +300,23 @@ func createWithStatus(t *testing.T, s *Store, status Status) int {
 	}
 	return id
 }
+
+func TestDelete(t *testing.T) {
+	s := NewStore()
+	first, _ := s.Create("first")
+	second, _ := s.Create("second")
+
+	s.Delete(first.ID)
+
+	if _, err := s.Get(first.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get deleted task: got %v, want %v", err, ErrNotFound)
+	}
+	if _, err := s.Get(second.ID); err != nil {
+		t.Errorf("other task must stay, got %v", err)
+	}
+
+	third, _ := s.Create("third")
+	if third.ID == first.ID {
+		t.Errorf("id %d was used again after delete", third.ID)
+	}
+}
