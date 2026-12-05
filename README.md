@@ -2,6 +2,10 @@
 
 KBTU, Golang Application Development, Fall 2026. Checkpoint 1 + Checkpoint 2 + Checkpoint 3.
 
+The project is hosted on a VPS and you can try it here: http://golang-sis-project.izettaioni.fvds.ru
+
+It is updated automatically after every push to `main` (see [Deploy](#deploy)).
+
 ## What it does
 
 The program takes some text and counts:
