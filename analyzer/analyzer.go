@@ -78,7 +78,6 @@ func countSentences(text string) int {
 	return count
 }
 
-// On a tie the alphabetically first word wins, so the result is always the same.
 func mostCommon(counts map[string]int) string {
 	best, bestCount := "", 0
 	for w, c := range counts {

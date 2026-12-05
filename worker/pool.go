@@ -46,8 +46,6 @@ func NewPool(store *task.Store, processor Processor, workers, queueSize int) (*P
 	return p, nil
 }
 
-// Submit never waits: if the queue is full it returns ErrQueueFull
-// and the task goes back to pending.
 func (p *Pool) Submit(id int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -69,8 +67,6 @@ func (p *Pool) Submit(id int) error {
 	}
 }
 
-// Stop rejects new tasks, lets workers finish everything already
-// in the queue and waits for them to exit. Calling it again is safe.
 func (p *Pool) Stop() {
 	p.mu.Lock()
 	if !p.stopped {

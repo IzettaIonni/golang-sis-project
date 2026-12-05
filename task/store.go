@@ -8,8 +8,6 @@ import (
 	"sis/analyzer"
 )
 
-// Tasks are stored as values, not pointers. Get and List return copies,
-// so code outside the store can never change a task without the lock.
 type Store struct {
 	mu     sync.RWMutex
 	tasks  map[int]Task
@@ -130,7 +128,6 @@ func (s *Store) MarkFailed(id int, reason error) error {
 	return nil
 }
 
-// find must be called with s.mu already locked.
 func (s *Store) find(id int, want Status) (Task, error) {
 	t, ok := s.tasks[id]
 	if !ok {

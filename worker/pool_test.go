@@ -12,8 +12,6 @@ import (
 	"sis/task"
 )
 
-// fakeProcessor blocks inside Process until the test lets it go.
-// Sending to release lets one task finish, closing it lets all of them finish.
 type fakeProcessor struct {
 	started chan string
 	release chan struct{}
@@ -210,8 +208,6 @@ func TestWorkersProcessTasksAtTheSameTime(t *testing.T) {
 	mustSubmit(t, p, ids[0])
 	mustSubmit(t, p, ids[1])
 
-	// Both tasks are inside Process and neither has been released yet,
-	// so they are running at the same time.
 	waitStarted(t, f, 2)
 	a := assertStatus(t, s, ids[0], task.StatusProcessing)
 	b := assertStatus(t, s, ids[1], task.StatusProcessing)
