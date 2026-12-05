@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text Analyzer</title>
+<style>
+:root {
+  --bg: #f4f5fa;
+  --card: #ffffff;
+  --text: #1c1f2e;
+  --muted: #6b7084;
+  --border: #e3e5ef;
+  --tile: #f7f8fc;
+  --accent: #5b5bd6;
+  --accent-hover: #4a4ac4;
+  --red: #e5484d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12131a;
+    --card: #1b1d27;
+    --text: #e9eaf2;
+    --muted: #9497a8;
+    --border: #2b2e3b;
+    --tile: #232634;
+    --accent: #7171ec;
+    --accent-hover: #8686f2;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 48px 20px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin: 4px 0 28px;
+  color: var(--muted);
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.04);
+}
+
+textarea {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--tile);
+  color: var(--text);
+  font: inherit;
+}
+
+textarea:focus {
+  outline: 2px solid var(--accent);
+  border-color: transparent;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+button {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 10px 18px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.primary:hover {
+  background: var(--accent-hover);
+}
+
+.secondary {
+  background: var(--tile);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.form-error {
+  min-height: 1.5em;
+  margin: 10px 0 0;
+  color: var(--red);
+}
+
+h2 {
+  margin: 36px 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+#tasks {
+  display: grid;
+  gap: 12px;
+}
+
+.empty {
+  padding: 28px;
+  border: 1px dashed var(--border);
+  border-radius: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+#tasks:not(:empty) + .empty {
+  display: none;
+}
+
+.task {
+  animation: appear 0.25s ease-out;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.task-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.id {
+  font-weight: 700;
+}
+
+.worker {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.status {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.queued {
+  background: rgb(120 124 150 / 0.15);
+  color: var(--muted);
+}
+
+.processing {
+  background: rgb(245 166 35 / 0.18);
+  color: #d48a00;
+  animation: pulse 1s infinite;
+}
+
+.completed {
+  background: rgb(48 164 108 / 0.16);
+  color: #2f9e66;
+}
+
+.failed {
+  background: rgb(229 72 77 / 0.15);
+  color: var(--red);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.text {
+  display: -webkit-box;
+  margin: 10px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.task-error {
+  margin: 10px 0 0;
+  color: var(--red);
+}
+
+.task-error:empty {
+  display: none;
+}
+
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.stats[hidden] {
+  display: none;
+}
+
+.stats div {
+  flex: 1 1 100px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--tile);
+}
+
+.stats span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.stats b {
+  font-size: 22px;
+  overflow-wrap: break-word;
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>Text Analyzer</h1>
+  <p class="subtitle">Send a text and one of the workers will count its words, sentences and characters.</p>
+
+  <form id="form" class="card">
+    <textarea id="text" placeholder="Type or paste some text..."></textarea>
+    <div class="actions">
+      <button class="primary" type="submit">Analyze</button>
+      <button class="secondary" type="button" id="examples">Send examples</button>
+      <span class="hint">Ctrl / ⌘ + Enter to send</span>
+    </div>
+    <p class="form-error" id="error"></p>
+  </form>
+
+  <h2>Tasks</h2>
+  <div id="tasks"></div>
+  <p class="empty">No tasks yet</p>
+</main>
+
+<template id="task-template">
+  <article class="card task">
+    <div class="task-head">
+      <span class="id"></span>
+      <span class="status"></span>
+      <span class="worker"></span>
+    </div>
+    <p class="text"></p>
+    <p class="task-error"></p>
+    <div class="stats" hidden>
+      <div><span>Words</span><b class="words"></b></div>
+      <div><span>Unique</span><b class="unique_words"></b></div>
+      <div><span>Characters</span><b class="characters"></b></div>
+      <div><span>Sentences</span><b class="sentences"></b></div>
+      <div><span>Most common</span><b class="most_common_word"></b></div>
+    </div>
+  </article>
+</template>
+
+<script>
+const form = document.querySelector("#form");
+const input = document.querySelector("#text");
+const formError = document.querySelector("#error");
+const list = document.querySelector("#tasks");
+const template = document.querySelector("#task-template");
+
+const examples = [
+  "Go is an open source programming language. Go makes it easy to build simple, reliable software.",
+  "The quick brown fox jumps over the lazy dog!",
+  "Привет, мир! Это проверка текста на русском языке.",
+  "Concurrency is not parallelism. Concurrency is about dealing with lots of things at once.",
+  "Don't communicate by sharing memory; share memory by communicating.",
+  "?!...",
+];
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (await createTask(input.value)) {
+    input.value = "";
+  }
+});
+
+input.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    form.requestSubmit();
+  }
+});
+
+document.querySelector("#examples").addEventListener("click", async () => {
+  for (const text of examples) {
+    await createTask(text);
+  }
+});
+
+async function createTask(text) {
+  formError.textContent = "";
+  try {
+    const response = await fetch("/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const task = await response.json();
+    if (!response.ok) {
+      formError.textContent = task.error;
+      return false;
+    }
+
+    const card = template.content.firstElementChild.cloneNode(true);
+    list.prepend(card);
+    render(card, task);
+    watch(card, task.id);
+    return true;
+  } catch {
+    formError.textContent = "Server is not available";
+    return false;
+  }
+}
+
+async function watch(card, id) {
+  while (true) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const response = await fetch("/tasks/" + id);
+    const task = await response.json();
+    if (!response.ok) {
+      card.querySelector(".task-error").textContent = task.error;
+      return;
+    }
+
+    render(card, task);
+    if (task.status === "completed" || task.status === "failed") {
+      return;
+    }
+  }
+}
+
+function render(card, task) {
+  card.querySelector(".id").textContent = "#" + task.id;
+  card.querySelector(".status").textContent = task.status;
+  card.querySelector(".status").className = "status " + task.status;
+  card.querySelector(".worker").textContent = task.worker_id ? "worker " + task.worker_id : "";
+  card.querySelector(".text").textContent = task.text;
+  card.querySelector(".task-error").textContent = task.error || "";
+
+  const stats = card.querySelector(".stats");
+  stats.hidden = !task.result;
+  if (task.result) {
+    for (const [key, value] of Object.entries(task.result)) {
+      stats.querySelector("." + key).textContent = value;
+    }
+  }
+}
+</script>
+</body>
+</html>

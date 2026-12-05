@@ -23,6 +23,7 @@ func main() {
 	queueSize := flag.Int("queue", 10, "size of the task queue")
 	taskTimeout := flag.Duration("task-timeout", 5*time.Second, "time limit for one task")
 	shutdownTimeout := flag.Duration("shutdown-timeout", 10*time.Second, "time limit for shutdown")
+	webDir := flag.String("web", "web", "folder with the web page")
 	flag.Parse()
 
 	store := task.NewStore()
@@ -31,9 +32,12 @@ func main() {
 		log.Fatal(err)
 	}
 
+	mux := api.NewHandler(store, pool)
+	mux.Handle("GET /", http.FileServer(http.Dir(*webDir)))
+
 	server := &http.Server{
 		Addr:              *addr,
-		Handler:           api.NewHandler(store, pool),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
