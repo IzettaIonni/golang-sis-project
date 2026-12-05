@@ -1,8 +1,10 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +30,7 @@ func newFakeProcessor() *fakeProcessor {
 	}
 }
 
-func (f *fakeProcessor) Process(text string) (analyzer.Result, error) {
+func (f *fakeProcessor) Process(ctx context.Context, text string) (analyzer.Result, error) {
 	f.mu.Lock()
 	f.active++
 	if f.active > f.maxActive {
@@ -43,7 +45,21 @@ func (f *fakeProcessor) Process(text string) (analyzer.Result, error) {
 	f.active--
 	f.mu.Unlock()
 
-	return analyzer.TextAnalyzer{}.Process(text)
+	return analyzer.TextAnalyzer{}.Process(ctx, text)
+}
+
+type slowProcessor struct {
+	started chan string
+}
+
+func newSlowProcessor() *slowProcessor {
+	return &slowProcessor{started: make(chan string, 100)}
+}
+
+func (p *slowProcessor) Process(ctx context.Context, text string) (analyzer.Result, error) {
+	p.started <- text
+	<-ctx.Done()
+	return analyzer.Result{}, ctx.Err()
 }
 
 func (f *fakeProcessor) max() int {
@@ -75,6 +91,23 @@ func stopWithTimeout(t *testing.T, p *Pool) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Stop did not return, workers are stuck")
+	}
+}
+
+func waitStopped(t *testing.T, p *Pool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		p.mu.Lock()
+		stopped := p.stopped
+		p.mu.Unlock()
+		if stopped {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pool did not start shutting down")
+		}
+		runtime.Gosched()
 	}
 }
 
@@ -125,7 +158,7 @@ func TestNewPool(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := NewPool(task.NewStore(), analyzer.TextAnalyzer{}, tt.workers, tt.queueSize)
+			p, err := NewPool(task.NewStore(), analyzer.TextAnalyzer{}, tt.workers, tt.queueSize, time.Minute)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("got %v, want %v", err, tt.wantErr)
 			}
@@ -141,7 +174,7 @@ func TestNewPool(t *testing.T) {
 
 func TestPoolProcessesTask(t *testing.T) {
 	s := task.NewStore()
-	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 2, 5)
+	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 2, 5, time.Minute)
 	ids := createTasks(t, s, "The cat sat. The cat ran!")
 
 	mustSubmit(t, p, ids[0])
@@ -160,7 +193,7 @@ func TestPoolProcessesTask(t *testing.T) {
 func TestSubmitDoesNotWaitForProcessing(t *testing.T) {
 	s := task.NewStore()
 	f := newFakeProcessor()
-	p, _ := NewPool(s, f, 2, 5)
+	p, _ := NewPool(s, f, 2, 5, time.Minute)
 	ids := createTasks(t, s, "Hello world")
 
 	mustSubmit(t, p, ids[0])
@@ -175,7 +208,7 @@ func TestSubmitDoesNotWaitForProcessing(t *testing.T) {
 
 func TestManyTasksGetTheirOwnResults(t *testing.T) {
 	s := task.NewStore()
-	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 4, 50)
+	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 4, 50, time.Minute)
 
 	texts := make([]string, 50)
 	for i := range texts {
@@ -202,7 +235,7 @@ func TestManyTasksGetTheirOwnResults(t *testing.T) {
 func TestWorkersProcessTasksAtTheSameTime(t *testing.T) {
 	s := task.NewStore()
 	f := newFakeProcessor()
-	p, _ := NewPool(s, f, 2, 5)
+	p, _ := NewPool(s, f, 2, 5, time.Minute)
 	ids := createTasks(t, s, "first task", "second task")
 
 	mustSubmit(t, p, ids[0])
@@ -228,7 +261,7 @@ func TestWorkersProcessTasksAtTheSameTime(t *testing.T) {
 func TestPoolNeverRunsMoreTasksThanWorkers(t *testing.T) {
 	s := task.NewStore()
 	f := newFakeProcessor()
-	p, _ := NewPool(s, f, 3, 10)
+	p, _ := NewPool(s, f, 3, 10, time.Minute)
 
 	texts := make([]string, 10)
 	for i := range texts {
@@ -260,7 +293,7 @@ func TestPoolNeverRunsMoreTasksThanWorkers(t *testing.T) {
 func TestSubmitInvalidTask(t *testing.T) {
 	s := task.NewStore()
 	f := newFakeProcessor()
-	p, _ := NewPool(s, f, 1, 5)
+	p, _ := NewPool(s, f, 1, 5, time.Minute)
 	ids := createTasks(t, s, "processing task", "queued task", "completed task")
 	processing, queued, completed := ids[0], ids[1], ids[2]
 
@@ -303,7 +336,7 @@ func TestSubmitInvalidTask(t *testing.T) {
 func TestQueueFull(t *testing.T) {
 	s := task.NewStore()
 	f := newFakeProcessor()
-	p, _ := NewPool(s, f, 1, 1)
+	p, _ := NewPool(s, f, 1, 1, time.Minute)
 	ids := createTasks(t, s, "first", "second", "third")
 
 	mustSubmit(t, p, ids[0])
@@ -329,7 +362,7 @@ func TestQueueFull(t *testing.T) {
 
 func TestFailedTask(t *testing.T) {
 	s := task.NewStore()
-	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 2, 5)
+	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 2, 5, time.Minute)
 	ids := createTasks(t, s, "!!! ???", "Hello world")
 
 	mustSubmit(t, p, ids[0])
@@ -348,7 +381,7 @@ func TestFailedTask(t *testing.T) {
 
 func TestReadTasksWhileWorkersRun(t *testing.T) {
 	s := task.NewStore()
-	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 4, 50)
+	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 4, 50, time.Minute)
 
 	texts := make([]string, 50)
 	for i := range texts {
@@ -392,7 +425,7 @@ func TestReadTasksWhileWorkersRun(t *testing.T) {
 func TestSameTaskSubmittedConcurrently(t *testing.T) {
 	s := task.NewStore()
 	f := newFakeProcessor()
-	p, _ := NewPool(s, f, 2, 5)
+	p, _ := NewPool(s, f, 2, 5, time.Minute)
 	ids := createTasks(t, s, "Hello world")
 
 	var wg sync.WaitGroup
@@ -426,7 +459,7 @@ func TestSameTaskSubmittedConcurrently(t *testing.T) {
 func TestStopWaitsForAcceptedTasks(t *testing.T) {
 	s := task.NewStore()
 	f := newFakeProcessor()
-	p, _ := NewPool(s, f, 1, 5)
+	p, _ := NewPool(s, f, 1, 5, time.Minute)
 	ids := createTasks(t, s, "first", "second", "third")
 	for _, id := range ids {
 		mustSubmit(t, p, id)
@@ -459,7 +492,7 @@ func TestStopWaitsForAcceptedTasks(t *testing.T) {
 
 func TestSubmitAfterStop(t *testing.T) {
 	s := task.NewStore()
-	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 2, 5)
+	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 2, 5, time.Minute)
 	ids := createTasks(t, s, "Hello world")
 
 	stopWithTimeout(t, p)
@@ -471,7 +504,7 @@ func TestSubmitAfterStop(t *testing.T) {
 }
 
 func TestStopCalledManyTimes(t *testing.T) {
-	p, _ := NewPool(task.NewStore(), analyzer.TextAnalyzer{}, 2, 5)
+	p, _ := NewPool(task.NewStore(), analyzer.TextAnalyzer{}, 2, 5, time.Minute)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 5; i++ {
@@ -488,7 +521,7 @@ func TestStopCalledManyTimes(t *testing.T) {
 
 func TestSubmitAndStopAtTheSameTime(t *testing.T) {
 	s := task.NewStore()
-	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 4, 20)
+	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 4, 20, time.Minute)
 
 	texts := make([]string, 200)
 	for i := range texts {
@@ -523,4 +556,131 @@ func TestSubmitAndStopAtTheSameTime(t *testing.T) {
 			t.Errorf("task %d: unexpected error %v", id, errs[i])
 		}
 	}
+}
+
+func TestNewPoolBadTimeout(t *testing.T) {
+	_, err := NewPool(task.NewStore(), analyzer.TextAnalyzer{}, 1, 1, 0)
+	if !errors.Is(err, ErrBadConfig) {
+		t.Fatalf("got %v, want %v", err, ErrBadConfig)
+	}
+}
+
+func TestTaskTimeout(t *testing.T) {
+	s := task.NewStore()
+	p, _ := NewPool(s, newSlowProcessor(), 1, 5, 10*time.Millisecond)
+	ids := createTasks(t, s, "Hello world")
+
+	mustSubmit(t, p, ids[0])
+	stopWithTimeout(t, p)
+
+	got := assertStatus(t, s, ids[0], task.StatusFailed)
+	if got.Error != context.DeadlineExceeded.Error() {
+		t.Errorf("error = %q, want %q", got.Error, context.DeadlineExceeded.Error())
+	}
+	if got.Result != (analyzer.Result{}) {
+		t.Errorf("timed out task must not have a result, got %+v", got.Result)
+	}
+}
+
+type lateProcessor struct{}
+
+func (lateProcessor) Process(ctx context.Context, text string) (analyzer.Result, error) {
+	<-ctx.Done()
+	return analyzer.Result{Words: 1}, nil
+}
+
+func TestTaskNotCompletedAfterTimeout(t *testing.T) {
+	s := task.NewStore()
+	p, _ := NewPool(s, lateProcessor{}, 1, 5, 10*time.Millisecond)
+	ids := createTasks(t, s, "Hello world")
+
+	mustSubmit(t, p, ids[0])
+	stopWithTimeout(t, p)
+
+	assertStatus(t, s, ids[0], task.StatusFailed)
+}
+
+func TestShutdownWaitsForAcceptedTasks(t *testing.T) {
+	s := task.NewStore()
+	p, _ := NewPool(s, analyzer.TextAnalyzer{}, 2, 10, time.Minute)
+	ids := createTasks(t, s, "one", "two", "three", "four", "five")
+	for _, id := range ids {
+		mustSubmit(t, p, id)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := p.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	for _, id := range ids {
+		assertStatus(t, s, id, task.StatusCompleted)
+	}
+	if err := p.Submit(ids[0]); !errors.Is(err, ErrPoolStopped) {
+		t.Errorf("Submit after Shutdown = %v, want %v", err, ErrPoolStopped)
+	}
+}
+
+func TestShutdownTimeoutCancelsTasks(t *testing.T) {
+	s := task.NewStore()
+	slow := newSlowProcessor()
+	p, _ := NewPool(s, slow, 1, 5, time.Hour)
+	ids := createTasks(t, s, "running task", "queued task")
+
+	mustSubmit(t, p, ids[0])
+	mustSubmit(t, p, ids[1])
+	<-slow.started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan error)
+	go func() {
+		done <- p.Shutdown(ctx)
+	}()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Shutdown = %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Shutdown did not return, workers are stuck")
+	}
+
+	for _, id := range ids {
+		got := assertStatus(t, s, id, task.StatusFailed)
+		if got.Error != context.Canceled.Error() {
+			t.Errorf("task %d error = %q, want %q", id, got.Error, context.Canceled.Error())
+		}
+	}
+}
+
+func TestSubmitWhileShuttingDown(t *testing.T) {
+	s := task.NewStore()
+	f := newFakeProcessor()
+	p, _ := NewPool(s, f, 1, 5, time.Minute)
+	ids := createTasks(t, s, "first", "second")
+
+	mustSubmit(t, p, ids[0])
+	waitStarted(t, f, 1)
+
+	done := make(chan error)
+	go func() {
+		done <- p.Shutdown(context.Background())
+	}()
+	waitStopped(t, p)
+
+	if err := p.Submit(ids[1]); !errors.Is(err, ErrPoolStopped) {
+		t.Fatalf("got %v, want %v", err, ErrPoolStopped)
+	}
+	assertStatus(t, s, ids[1], task.StatusPending)
+	assertStatus(t, s, ids[0], task.StatusProcessing)
+
+	close(f.release)
+	if err := <-done; err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	assertStatus(t, s, ids[0], task.StatusCompleted)
 }

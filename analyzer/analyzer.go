@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"unicode"
@@ -29,7 +30,7 @@ func Validate(text string) error {
 	return nil
 }
 
-func (TextAnalyzer) Process(text string) (Result, error) {
+func (TextAnalyzer) Process(ctx context.Context, text string) (Result, error) {
 	words := splitWords(text)
 	if len(words) == 0 {
 		return Result{}, ErrNoWords
@@ -37,6 +38,9 @@ func (TextAnalyzer) Process(text string) (Result, error) {
 
 	counts := make(map[string]int)
 	for _, w := range words {
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
 		counts[w]++
 	}
 

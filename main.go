@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"sis/analyzer"
 	"sis/task"
@@ -10,8 +11,9 @@ import (
 )
 
 const (
-	workers   = 3
-	queueSize = 10
+	workers     = 3
+	queueSize   = 10
+	taskTimeout = 5 * time.Second
 )
 
 func main() {
@@ -29,7 +31,7 @@ func main() {
 	}
 
 	store := task.NewStore()
-	pool, err := worker.NewPool(store, analyzer.TextAnalyzer{}, workers, queueSize)
+	pool, err := worker.NewPool(store, analyzer.TextAnalyzer{}, workers, queueSize, taskTimeout)
 	if err != nil {
 		fmt.Println("cannot start pool:", err)
 		os.Exit(1)

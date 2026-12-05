@@ -1,8 +1,10 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"sis/analyzer"
 	"sis/task"
@@ -11,32 +13,40 @@ import (
 var (
 	ErrQueueFull   = errors.New("queue is full")
 	ErrPoolStopped = errors.New("pool is stopped")
-	ErrBadConfig   = errors.New("workers and queue size must be greater than zero")
+	ErrBadConfig   = errors.New("workers, queue size and task timeout must be greater than zero")
 )
 
 type Processor interface {
-	Process(text string) (analyzer.Result, error)
+	Process(ctx context.Context, text string) (analyzer.Result, error)
 }
 
 type Pool struct {
-	store     *task.Store
-	processor Processor
-	queue     chan int
-	wg        sync.WaitGroup
+	store       *task.Store
+	processor   Processor
+	queue       chan int
+	taskTimeout time.Duration
+	wg          sync.WaitGroup
+
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	mu      sync.Mutex
 	stopped bool
 }
 
-func NewPool(store *task.Store, processor Processor, workers, queueSize int) (*Pool, error) {
-	if workers <= 0 || queueSize <= 0 {
+func NewPool(store *task.Store, processor Processor, workers, queueSize int, taskTimeout time.Duration) (*Pool, error) {
+	if workers <= 0 || queueSize <= 0 || taskTimeout <= 0 {
 		return nil, ErrBadConfig
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	p := &Pool{
-		store:     store,
-		processor: processor,
-		queue:     make(chan int, queueSize),
+		store:       store,
+		processor:   processor,
+		queue:       make(chan int, queueSize),
+		taskTimeout: taskTimeout,
+		ctx:         ctx,
+		cancel:      cancel,
 	}
 
 	for i := 1; i <= workers; i++ {
@@ -67,7 +77,7 @@ func (p *Pool) Submit(id int) error {
 	}
 }
 
-func (p *Pool) Stop() {
+func (p *Pool) Shutdown(ctx context.Context) error {
 	p.mu.Lock()
 	if !p.stopped {
 		p.stopped = true
@@ -75,7 +85,25 @@ func (p *Pool) Stop() {
 	}
 	p.mu.Unlock()
 
-	p.wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		p.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		p.cancel()
+		return nil
+	case <-ctx.Done():
+		p.cancel()
+		<-done
+		return ctx.Err()
+	}
+}
+
+func (p *Pool) Stop() {
+	p.Shutdown(context.Background())
 }
 
 func (p *Pool) worker(id int) {
@@ -92,7 +120,13 @@ func (p *Pool) process(workerID, taskID int) {
 		return
 	}
 
-	result, err := p.processor.Process(text)
+	ctx, cancel := context.WithTimeout(p.ctx, p.taskTimeout)
+	defer cancel()
+
+	result, err := p.processor.Process(ctx, text)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		p.store.MarkFailed(taskID, err)
 		return
