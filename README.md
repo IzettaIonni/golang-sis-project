@@ -1,105 +1,47 @@
 # Golang SIS project - Text Analyzer
 
-KBTU, Golang Application Development, Fall 2026. Checkpoint 1 + Checkpoint 2 + Checkpoint 3.
+**Try it:** http://golang-sis-project.izettaioni.fvds.ru
 
-The project is hosted on a VPS and you can try it here: http://golang-sis-project.izettaioni.fvds.ru
+A small Go web app that analyzes text. It counts words, unique words, characters and sentences and finds the most common word.
+Every text becomes a task, and the tasks are processed in the background by a pool of worker goroutines.
 
-It is updated automatically after every push to `main` (see [Deploy](#deploy)).
+KBTU, Golang Application Development, Fall 2026. Checkpoints 1, 2 and 3.
 
-## What it does
+## How to use
 
-The program takes some text and counts:
+**In the browser.** Open the link above, type or paste a text and press **Analyze** (or Ctrl/⌘ + Enter).
+**Send examples** sends six texts at once, so you can see different workers take them.
 
-- words
-- unique words
-- characters
-- sentences
-- the most common word
+**With curl.**
 
-Every text is a task. Tasks are stored in memory and processed by several worker goroutines at the same time.
-There is an HTTP API to create tasks and check their results, and a small web page that uses this API.
+```
+curl -X POST http://golang-sis-project.izettaioni.fvds.ru/tasks -d '{"text": "The cat sat. The cat ran!"}'
+curl http://golang-sis-project.izettaioni.fvds.ru/tasks/1
+```
 
-Example: `"The cat sat. The cat ran!"` gives 6 words, 4 unique, 25 characters, 2 sentences, most common word `cat`.
-
-Empty text (or only spaces) is not accepted. Text without any words, like `"?!..."`, is accepted, but processing fails and the task becomes `failed`.
-
-## How to run
-
-You need Go 1.27 (see `go.mod`).
+**On your computer.** You need Go 1.27.
 
 ```
 go run .
 ```
 
-Then open http://localhost:8080 in the browser, or use `curl` (see below).
-
-Build a binary:
-
-```
-go build -o sis .
-./sis
-```
-
-Flags:
-
-| flag | default | meaning |
-|------|---------|---------|
-| `-addr` | `:8080` | address to listen on |
-| `-workers` | `3` | number of workers |
-| `-queue` | `10` | size of the task queue |
-| `-task-timeout` | `5s` | time limit for one task |
-| `-shutdown-timeout` | `10s` | time limit for shutdown |
-| `-web` | `web` | folder with the web page |
-
-Example: `go run . -addr :9000 -workers 5 -queue 50`
-
-Stop the server with `Ctrl+C` (or `kill`, which sends SIGTERM).
-
-## Structure
-
-```
-main.go      - flags, HTTP server, graceful shutdown
-analyzer/    - text validation and analysis
-task/        - Task struct and Store (in-memory storage)
-worker/      - worker pool
-api/         - HTTP handlers
-web/         - web page (one HTML file)
-```
+Then open http://localhost:8080.
 
 ## HTTP API
 
-### Create a task
+| method | path | what it does | success |
+|--------|------|--------------|---------|
+| `POST` | `/tasks` | creates a task from `{"text": "..."}` and puts it into the queue, does not wait for the result | `202 Accepted` |
+| `GET` | `/tasks/{id}` | returns the task with its status and result | `200 OK` |
+| `GET` | `/` | the web page | `200 OK` |
 
-```
-POST /tasks
-Content-Type: application/json
-
-{"text": "The cat sat. The cat ran!"}
-```
-
-```
-curl -i -X POST localhost:8080/tasks -d '{"text": "The cat sat. The cat ran!"}'
-```
-
-Response `202 Accepted`:
+`POST /tasks` answers right away:
 
 ```json
 {"id": 1, "text": "The cat sat. The cat ran!", "status": "queued"}
 ```
 
-The server does not wait for the analysis. It only creates the task, puts it into the queue and answers.
-
-### Get a task
-
-```
-GET /tasks/{id}
-```
-
-```
-curl localhost:8080/tasks/1
-```
-
-Response `200 OK`:
+`GET /tasks/1` a moment later:
 
 ```json
 {
@@ -117,137 +59,78 @@ Response `200 OK`:
 }
 ```
 
+A task goes `pending -> queued -> processing -> completed` or `failed`.
 `result` is there only when the task is `completed`. A `failed` task has `error` instead:
 
 ```json
 {"id": 2, "text": "?!...", "status": "failed", "error": "text contains no words", "worker_id": 1}
 ```
 
-### Errors
+## Errors
 
-All errors look like `{"error": "..."}`.
+Every error is JSON: `{"error": "..."}`.
 
-| situation | status code | example error |
-|-----------|-------------|---------------|
+| situation | status code | error |
+|-----------|-------------|-------|
 | broken JSON | `400 Bad Request` | `invalid JSON: unexpected EOF` |
 | empty text or no `text` field | `400 Bad Request` | `text is empty` |
 | body bigger than 1 MB | `400 Bad Request` | `invalid JSON: http: request body too large` |
 | id is not a number | `400 Bad Request` | `task id must be a number` |
 | task does not exist | `404 Not Found` | `task not found: id 42` |
+| wrong method, like `DELETE /tasks/1` | `405 Method Not Allowed` | |
 | queue is full | `503 Service Unavailable` | `queue is full` |
 | server is shutting down | `503 Service Unavailable` | `pool is stopped` |
-| wrong method, like `DELETE /tasks/1` | `405 Method Not Allowed` | |
 
-### Web page
+A text without words (like `?!...`) is accepted, but the task becomes `failed`.
+A task that takes longer than the time limit becomes `failed` with `context deadline exceeded`.
 
-`GET /` returns `web/index.html`. You can type a text there or press "Send examples" to send six texts at once.
-The page sends `POST /tasks` and then asks `GET /tasks/{id}` every 300 ms until the task is `completed` or `failed`.
+## How it works
 
-## How the HTTP API works with the worker pool
-
-`POST /tasks`:
-
-1. decode JSON (the body is limited to 1 MB)
-2. `store.Create(text)` checks the text and saves the task as `pending`
-3. `pool.Submit(id)` marks it `queued` and puts the id into the queue
-4. answer `202` with the task
-
-The handler never analyzes the text itself. The text is analyzed later by a worker:
+### Structure
 
 ```
-POST /tasks -> Store.Create -> Pool.Submit -> [ queue ] -> worker 1 \
-                                                        -> worker 2  -> Store (results)
-                                                        -> worker 3 /
-GET /tasks/{id} -> Store.Get
+main.go      - flags, HTTP server, graceful shutdown
+api/         - HTTP handlers
+worker/      - worker pool
+task/        - Task struct and Store (in-memory storage)
+analyzer/    - text validation and analysis
+web/         - web page (one HTML file)
 ```
 
-If `Submit` fails (queue is full or the pool is stopped), the handler deletes the task from the store and answers `503`.
-Otherwise the task would stay `pending` forever, because the API has no way to submit it again.
-
-`GET /tasks/{id}` only reads from the store with `RLock`, so it is fast and safe to call many times at once.
-
-`net/http` runs every request in its own goroutine. The store has a mutex and the pool has a mutex, so concurrent requests are safe.
-
-## Statuses
+### Run and flags
 
 ```
-pending -> queued -> processing -> completed
-                                -> failed
-
-queued -> pending   (only when the queue was full)
+go build -o sis .
+./sis -addr :8080 -workers 3 -queue 10 -task-timeout 5s -shutdown-timeout 10s
 ```
 
-`completed` and `failed` are final. Submitting a task that is not `pending` returns an error.
+All flags are optional, the values above are the defaults. `-web` sets the folder with the page (default `web`).
 
-## Worker pool
+### HTTP API and the worker pool
 
-- 3 workers and queue size 10 by default (flags `-workers` and `-queue`)
-- the queue is a buffered channel `chan int` with task ids
-- workers are started once, each one runs `for id := range queue`, so it keeps taking new tasks
-- if the queue is full, `Submit` returns `ErrQueueFull` right away (it doesn't block)
+`POST /tasks` does `store.Create(text)` (checks the text, status `pending`), then `pool.Submit(id)` (status `queued`, id goes into a buffered channel) and answers `202`.
+It never analyzes the text itself. One of the workers takes the id from the channel, marks the task `processing`, analyzes it and saves the result.
+If `Submit` fails (queue is full or the server is stopping), the handler deletes the task and answers `503`.
 
-## Synchronization
+`GET /tasks/{id}` only reads from the store. The store has a `sync.RWMutex` and the pool has a `sync.Mutex`, so concurrent requests are safe.
 
-- The store keeps tasks in a map protected by `sync.RWMutex`. `Get` and `List` use `RLock`, changes use `Lock`.
-- Tasks are stored as values, not pointers, so `Get` returns a copy. Nobody can change a task without the lock.
-- Each status change checks the old status and sets the new one under the same lock, so the same task can't be queued or processed twice.
-- The lock is not held while the text is being analyzed.
-- The pool has its own `sync.Mutex` for the `stopped` flag. `Submit` (send to channel) and `Shutdown` (close channel) both take it, so they never run at the same time and there is no send on a closed channel.
+### Cancellation and timeouts
 
-## Cancellation and timeouts
+The pool has its own context. For every task the worker makes `context.WithTimeout(poolCtx, taskTimeout)` and passes it to the analyzer, which checks `ctx.Err()` for every word.
+If the time is over or the pool context is canceled, the task becomes `failed`, never `completed`.
 
-The pool has its own context, made with `context.WithCancel` in `NewPool`. It is not connected to any HTTP request.
+The task does not use the request context, because `net/http` cancels it as soon as the handler returns.
 
-For every task the worker makes a new context with a time limit:
+### Graceful shutdown
 
-```go
-ctx, cancel := context.WithTimeout(p.ctx, p.taskTimeout)
-```
+On `Ctrl+C` or SIGTERM the server makes one context with `-shutdown-timeout` and:
 
-and passes it to `Process(ctx, text)`. The analyzer checks `ctx.Err()` for every word, so it stops when:
+1. `server.Shutdown(ctx)` stops taking new connections and waits for running requests
+2. `pool.Shutdown(ctx)` closes the queue (new tasks get `503`), lets the workers finish what is already in the queue and waits for them
 
-- the task takes longer than `-task-timeout` (error `context deadline exceeded`)
-- the pool context is canceled during shutdown (error `context canceled`)
+If the time runs out, the pool context is canceled, unfinished tasks become `failed`, and the timeout is written to the log.
 
-In both cases the task becomes `failed` with this error, never `completed`.
-Even if a processor returns a result after the time is over, the worker checks `ctx.Err()` once more and marks the task `failed`.
-
-Why the request context is not used for the task: `net/http` cancels `r.Context()` as soon as the handler returns.
-The handler returns right after `Submit`, so the task would be canceled almost every time.
-That's why the task only depends on the pool context.
-
-No extra goroutine is started for a task, the analysis runs inside the worker goroutine. So a canceled task can't leave a goroutine behind.
-
-## Graceful shutdown
-
-`main` waits for `Ctrl+C` or SIGTERM with `signal.NotifyContext`. Then:
-
-1. creates one context with `-shutdown-timeout` (10 s by default) for the whole shutdown
-2. `server.Shutdown(ctx)` stops accepting new connections and waits for running requests to finish
-3. `pool.Shutdown(ctx)`:
-   - sets `stopped = true` and closes the queue, so `Submit` returns `ErrPoolStopped` (the API answers `503`)
-   - workers finish everything that is already in the queue and exit
-   - waits for all workers with `sync.WaitGroup`
-4. prints `stopped` and exits
-
-If the time is over before the workers are done, `pool.Shutdown`:
-
-1. cancels the pool context, so the running task stops and becomes `failed` with `context canceled`
-2. the tasks left in the queue also get the canceled context, so they fail right away
-3. waits for the workers to exit and returns `context deadline exceeded`, which is printed to the log
-
-After `stop()` is called a second `Ctrl+C` kills the program immediately.
-
-`pool.Stop()` from checkpoint 2 still works, it is `Shutdown` without a time limit. Calling `Shutdown` or `Stop` twice is fine.
-
-## Tests
-
-```
-go test ./...
-go test -race ./...
-```
-
-Before submitting:
+### Tests
 
 ```
 gofmt -l .
@@ -256,31 +139,13 @@ go test ./...
 go test -race ./...
 ```
 
-What is tested:
+The tests cover the analyzer, the store, the pool (timeouts, shutdown, full queue, concurrent submits) and the HTTP API (all status codes, concurrent requests, timeout, shutdown).
+Concurrent tests wait on channels and `ctx.Done()` instead of `time.Sleep`.
 
-- `analyzer` - results, validation, canceled context, deadline
-- `task` - store, statuses, invalid transitions, delete, concurrent access
-- `worker` - pool, queue full, duplicate submits, task timeout, task that ignores the timeout, shutdown waits for tasks, shutdown deadline cancels tasks, submit while shutting down and after shutdown
-- `api` - create task, broken JSON and invalid input, get task while processing and after, failed task, not found, wrong method, queue full, 50 concurrent requests, request context does not cancel the task, timeout through HTTP, create after shutdown
+### Deploy
 
-For concurrency tests I use fake processors that wait on a channel or on `ctx.Done()`.
-This way I can check things like "task is processing right now" without `time.Sleep`.
-
-## Deploy
-
-The app runs on a VPS: http://golang-sis-project.izettaioni.fvds.ru
-
-Every push to `main` starts GitHub Actions (`.github/workflows/deploy.yml`):
-
-1. `gofmt`, `go vet`, `go test`, `go test -race`
-2. build the Docker image (`Dockerfile`)
-3. copy the image and `deploy/docker-compose.yml` to the server over SSH
-4. `docker compose up -d` restarts the container
-
-`docker compose` stops the old container with SIGTERM and waits up to 15 seconds,
-so the graceful shutdown from above has time to finish (`-shutdown-timeout` is 10 seconds).
-
-On the server a shared Caddy sends requests for this subdomain to the container.
+Every push to `main` starts GitHub Actions: tests, Docker image build, copy to the VPS over SSH, `docker compose up -d`.
+`docker compose` stops the old container with SIGTERM, so the graceful shutdown runs on every deploy.
 
 Run the image locally:
 
