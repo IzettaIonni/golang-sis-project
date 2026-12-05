@@ -14,11 +14,11 @@ var (
 )
 
 type Result struct {
-	Words          int
-	UniqueWords    int
-	Characters     int
-	Sentences      int
-	MostCommonWord string
+	Words          int    `json:"words"`
+	UniqueWords    int    `json:"unique_words"`
+	Characters     int    `json:"characters"`
+	Sentences      int    `json:"sentences"`
+	MostCommonWord string `json:"most_common_word"`
 }
 
 type TextAnalyzer struct{}

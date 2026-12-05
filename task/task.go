@@ -22,10 +22,10 @@ var (
 )
 
 type Task struct {
-	ID       int
-	Text     string
-	Status   Status
-	Result   analyzer.Result
-	Error    string
-	WorkerID int
+	ID       int             `json:"id"`
+	Text     string          `json:"text"`
+	Status   Status          `json:"status"`
+	Result   analyzer.Result `json:"result,omitzero"`
+	Error    string          `json:"error,omitempty"`
+	WorkerID int             `json:"worker_id,omitempty"`
 }
