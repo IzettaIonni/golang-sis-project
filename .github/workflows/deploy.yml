@@ -1,0 +1,62 @@
+name: test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  DEPLOY_HOST: 45.8.145.71
+  DEPLOY_USER: deploy
+  DEPLOY_DIR: golang-sis-project
+  SITE_URL: http://golang-sis-project.izettaioni.fvds.ru
+  KNOWN_HOST: 45.8.145.71 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKNRyPfbx0xMvH6pVgih6+NrjN9TghAQ7n1aHwx7PjBX
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./...
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t golang-sis-project:latest .
+
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOST" > ~/.ssh/known_hosts
+
+      - name: Copy image and compose file
+        run: |
+          docker save golang-sis-project:latest | gzip | ssh "$DEPLOY_USER@$DEPLOY_HOST" 'gunzip | docker load'
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p $DEPLOY_DIR"
+          scp deploy/docker-compose.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_DIR/docker-compose.yml"
+
+      - name: Restart
+        run: ssh "$DEPLOY_USER@$DEPLOY_HOST" "cd $DEPLOY_DIR && docker compose up -d --remove-orphans && docker image prune -f"
+
+      - name: Check site
+        run: curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "$SITE_URL/" -o /dev/null

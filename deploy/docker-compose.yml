@@ -1,0 +1,20 @@
+name: golang-sis-project
+
+services:
+  app:
+    image: golang-sis-project:latest
+    container_name: golang-sis-project
+    restart: unless-stopped
+    command:
+      - -addr=:8080
+      - -workers=3
+      - -queue=10
+      - -task-timeout=5s
+      - -shutdown-timeout=10s
+    stop_grace_period: 15s
+    networks:
+      - edge
+
+networks:
+  edge:
+    external: true

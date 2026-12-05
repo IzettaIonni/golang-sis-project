@@ -261,3 +261,26 @@ What is tested:
 
 For concurrency tests I use fake processors that wait on a channel or on `ctx.Done()`.
 This way I can check things like "task is processing right now" without `time.Sleep`.
+
+## Deploy
+
+The app runs on a VPS: http://golang-sis-project.izettaioni.fvds.ru
+
+Every push to `main` starts GitHub Actions (`.github/workflows/deploy.yml`):
+
+1. `gofmt`, `go vet`, `go test`, `go test -race`
+2. build the Docker image (`Dockerfile`)
+3. copy the image and `deploy/docker-compose.yml` to the server over SSH
+4. `docker compose up -d` restarts the container
+
+`docker compose` stops the old container with SIGTERM and waits up to 15 seconds,
+so the graceful shutdown from above has time to finish (`-shutdown-timeout` is 10 seconds).
+
+On the server a shared Caddy gives HTTPS and sends requests for this subdomain to the container.
+
+Run the image locally:
+
+```
+docker build -t golang-sis-project .
+docker run --rm -p 8080:8080 golang-sis-project
+```
