@@ -276,7 +276,7 @@ Every push to `main` starts GitHub Actions (`.github/workflows/deploy.yml`):
 `docker compose` stops the old container with SIGTERM and waits up to 15 seconds,
 so the graceful shutdown from above has time to finish (`-shutdown-timeout` is 10 seconds).
 
-On the server a shared Caddy gives HTTPS and sends requests for this subdomain to the container.
+On the server a shared Caddy sends requests for this subdomain to the container.
 
 Run the image locally:
 
